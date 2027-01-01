@@ -43,6 +43,16 @@ copies. Private identities and values are held in process memory while commands
 run. The UI holds its unlocked identity until shutdown. Browser forms, explicit
 reveals, clipboard history, extensions and screen capture can expose values.
 
+Profiles are separate vaults that prevent mistakes, such as an agent using or
+listing the keys of another project. They are not a barrier between programs or
+agents of the same user: any of them can pass `--profile`, set `WKB_PROFILE`,
+write a `.wkb-profile` file or read the other directory, and then open any vault
+that the Keychain, an unlock or a passphrase file makes available. A repository
+can carry a `.wkb-profile` that selects another of your profiles; check
+`wkb profile current` in a folder you do not trust. Use separate operating system
+accounts when one agent must not reach the keys of another. Profile names are
+not encrypted.
+
 A private passphrase file enables non-interactive use but is itself plaintext
 key material. Protect it separately from the vault and avoid committing it.
 

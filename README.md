@@ -127,6 +127,43 @@ Click a Secret/Public badge to change classification without retyping the value.
 **Public values remain encrypted on disk.** The label only allows commands like
 `get` to display them. API keys, passwords and tokens should stay secret.
 
+## Keep a project in its own vault
+
+Everything lives in one vault, the `default` profile, until you create another:
+
+```sh
+wkb profile create utremi
+echo utremi > .wkb-profile
+wkb list
+```
+
+A profile is a separate vault, with its own files, receiving key and passphrase
+or Keychain entry. In the folder with `.wkb-profile`, and in the ones inside it,
+every command opens that vault and does not show the names in the others. The
+file has only a name, so you can commit it.
+
+Workbench uses the first of these: `--profile NAME`, the `WKB_PROFILE` variable,
+the nearest `.wkb-profile` in the current folder or its parents up to your home,
+then `default`. A profile that does not exist is an error; Workbench never falls
+back to `default`. `wkb profile list` marks the current profile and
+`wkb profile current` shows what chose it.
+
+Move values that are already in another profile:
+
+```sh
+wkb --profile default profile move service --to utremi
+```
+
+This moves the path and its children. Each value is saved and read back in the
+destination before it leaves the source.
+
+**A profile prevents mistakes. It is not a security barrier:** any program of
+your user, including an agent, can choose another profile and open it.
+
+Each profile needs its own backup. A packet opens only in the profile whose key
+it was sealed for, so use the same one in `seal` and `use`:
+`wkb --profile utremi seal`.
+
 ## Share with someone else
 
 The recipient sends you the public key printed by:
@@ -214,8 +251,17 @@ has not had an independent security audit. Report vulnerabilities through
 <details>
 <summary>Advanced options</summary>
 
-- `wkb help` lists commands. Global flags go before the command: `--dir DIR` and
-  `--password-file FILE`. Passphrase files must be private regular files.
+- `wkb help` lists commands. Global flags go before the command: `--profile NAME`,
+  `--dir DIR` and `--password-file FILE`. Passphrase files must be private regular
+  files. `--dir` opens a vault anywhere, outside profiles, and cannot be used
+  together with `--profile`.
+- Profile names have 1 to 32 lower-case letters, digits or hyphens. `.wkb-profile`
+  must be your own regular file of at most 64 bytes, not a symlink.
+- `profile move` accepts `--yes`, and `--replace` to overwrite the same paths in
+  the destination; other values there are kept. If it stops halfway, the value
+  is still in the source or already in the destination: repeat it with `--replace`.
+  With `--password-file`, both vaults need the same passphrase unless one is
+  unlocked or uses the Keychain.
 - `set --stdin` and `seal --stdin` read an exact value, including trailing
   newlines. `--json` accepts a scalar. Values are never accepted in argv.
 - `use -` consumes stdin for its packet; choose an encrypted file if the child
@@ -233,7 +279,8 @@ has not had an independent security audit. Report vulnerabilities through
 - `backup` and `restore` accept `--backup-password-file FILE`.
 - `doctor` checks vault authentication and permissions; `path` shows its file.
 - The vault lives in `~/.config/workbench` by default: encrypted `vault.age`,
-  public `meta.json`, and encrypted `identity.age` in passphrase mode. Files are
+  public `meta.json`, and encrypted `identity.age` in passphrase mode. Other
+  profiles have the same files in `profiles/NAME/` inside it. Files are
   `0600`, the directory is `0700`, and its parent must not be other-writable.
 - Linux clipboard integration needs `wl-copy`, `xclip` or `xsel`; macOS uses
   `pbcopy`. Output files never overwrite existing files.
