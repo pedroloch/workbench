@@ -40,9 +40,10 @@ func (s selection) label() string {
 	return s.profile
 }
 
-// command spells a command for a terminal that may be in another folder.
+// command spells a command for a terminal that may be in another folder, where
+// even default has to be named.
 func (s selection) command(rest string) string {
-	if s.profile == "" || s.source == noChoice {
+	if s.profile == "" {
 		return "wkb " + rest
 	}
 	return "wkb --profile " + s.profile + " " + rest
@@ -55,7 +56,11 @@ func (s selection) exists() error {
 	if s.profile == defaultProfile {
 		return errors.New("vault not initialized; run " + s.command("init"))
 	}
-	return fmt.Errorf("profile %s (from %s) does not exist; create it with wkb profile create %s", s.profile, s.source, s.profile)
+	name := s.profile
+	if strings.HasPrefix(name, "-") {
+		name = "-- " + name
+	}
+	return fmt.Errorf("profile %s (from %s) does not exist; create it with wkb profile create %s", s.profile, s.source, name)
 }
 
 // choose finds the profile without requiring that it exists: init creates it.
@@ -156,6 +161,9 @@ func (a *App) profiles(args []string, flag string, flagged bool) error {
 	}
 	command, args := args[0], args[1:]
 	if command == "create" {
+		if flagged {
+			return errors.New("profile create takes the name as its argument, not from --profile")
+		}
 		return a.createProfile(args)
 	}
 	if command != "list" && command != "current" && command != "move" {

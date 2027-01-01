@@ -201,9 +201,9 @@ func TestMoveNeverLosesAValueWhenAStepFails(t *testing.T) {
 			if test.prepare != nil {
 				test.prepare(t, from, to)
 			}
-			readBack := to.View
+			readBack := (*Store).View
 			if test.readBack != nil {
-				readBack = func() (Document, error) { return test.readBack(to) }
+				readBack = test.readBack
 			}
 			count, err := move(from, to, ".service", false, readBack)
 			if err == nil || count != 0 || !strings.Contains(err.Error(), test.message) || strings.Contains(err.Error(), "SYNTHETIC") {
@@ -231,7 +231,10 @@ func TestInterruptedMoveLeavesBothCopiesAndBlocksSourceWriters(t *testing.T) {
 	source := entries(t, from)
 	newer := synthetic("SYNTHETIC-NEWER", true)
 	written := make(chan error, 1)
-	_, err := move(from, to, ".service", false, func() (Document, error) {
+	_, err := move(from, to, ".service", false, func(checked *Store) (Document, error) {
+		if checked != to {
+			t.Error("the destination is not what was read back")
+		}
 		if !same(entries(t, from), source) || !same(entries(t, to), under(".service", source)) {
 			t.Error("a value is missing between the two writes")
 		}

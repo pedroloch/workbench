@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -57,6 +58,18 @@ func (h *profileHarness) put(t *testing.T, profile, path, value string, secret b
 	t.Helper()
 	b, _ := json.Marshal(value)
 	if err := h.stores[profile].Set(path, vault.Entry{Value: b, Secret: secret}, true); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// unlocked spares the slow passphrase derivation in every later command.
+func (h *profileHarness) unlocked(t *testing.T, dir string) {
+	t.Helper()
+	s, err := vault.Open(dir, h.app.Ring, nil, func() (string, error) { return "synthetic vault passphrase", nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Unlock(h.app.Session, time.Hour); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -186,7 +199,7 @@ func TestMissingProfileNeverFallsBack(t *testing.T) {
 	h := profileSetup(t)
 	before := files(t, h.config)
 	h.app.Serve = func(*vault.Store, ui.Options) error { t.Fatal("UI opened"); return nil }
-	commands := [][]string{{"list"}, {"get", ".where"}, {"set", ".new", "--stdin"}, {"unset", ".where", "--yes"}, {"doctor"}, {"path"}, {"ui"}, {"identity"}, {"seal", "--stdin"}, {"unlock"}, {"lock"}, {"profile", "current"}, {"profile", "move", ".where", "--to", "default", "--yes"}}
+	commands := [][]string{{"list"}, {"get", ".where"}, {"set", ".new", "--stdin"}, {"unset", ".where", "--yes"}, {"doctor"}, {"path"}, {"ui"}, {"identity"}, {"seal", "--stdin"}, {"seal", "--stdin", "--to", h.stores["other"].Identity()}, {"unlock"}, {"lock"}, {"profile", "current"}, {"profile", "move", ".where", "--to", "default", "--yes"}}
 	check := func(source string, args ...string) {
 		t.Helper()
 		for _, command := range commands {
@@ -238,6 +251,8 @@ func TestInvalidProfileNamesNeverBecomePaths(t *testing.T) {
 			t.Fatal("rejected name was echoed")
 		}
 	}
+	h.fails(t, "wkb profile create -- -a", "--profile", "-a", "list")
+	h.fails(t, "not from --profile", "--profile", "other", "profile", "create", "fresh")
 	h.fails(t, "default is the vault outside profiles", "profile", "create", "default")
 	if !reflect.DeepEqual(before, snapshot()) {
 		t.Fatal("an invalid name created files")
@@ -258,6 +273,7 @@ func TestProfileFileMustBeSmallRegularAndNotALink(t *testing.T) {
 		"link":          {func() error { return os.Symlink(target, file) }, "not a link"},
 		"dangling link": {func() error { return os.Symlink(target+"-missing", file) }, "not a link"},
 		"directory":     {func() error { return os.Mkdir(file, 0700) }, "must be a regular file"},
+		"pipe":          {func() error { return syscall.Mkfifo(file, 0600) }, "must be a regular file"},
 		"oversized":     {func() error { return os.WriteFile(file, []byte("utremi"+strings.Repeat("\n", 59)), 0600) }, "at most 64 bytes"},
 		"empty":         {func() error { return os.WriteFile(file, nil, 0600) }, "invalid profile name from " + file},
 		"two lines":     {func() error { return os.WriteFile(file, []byte("utremi\nother\n"), 0600) }, "invalid profile name from " + file},
@@ -306,6 +322,20 @@ func TestLinkedProfileDirectoriesAreRefused(t *testing.T) {
 	if h.ok(t, "get", ".where") != "default\n" {
 		t.Fatal("default vault must not depend on the profiles folder")
 	}
+	if err := os.Remove(profiles); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(outside, profiles); err != nil {
+		t.Fatal(err)
+	}
+	h.ok(t, "--profile", "utremi", "list")
+	if err := os.Rename(h.config, outside); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, h.config); err != nil {
+		t.Fatal(err)
+	}
+	h.fails(t, "not links", "--profile", "utremi", "list")
 }
 
 func TestProfilesAreSeparateAndDefaultStaysUntouched(t *testing.T) {
@@ -314,6 +344,7 @@ func TestProfilesAreSeparateAndDefaultStaysUntouched(t *testing.T) {
 	h.usePassphrase(t)
 	h.ok(t, "profile", "create", "fresh")
 	fresh := filepath.Join(h.config, "profiles", "fresh")
+	h.unlocked(t, fresh)
 	for _, dir := range []string{fresh, filepath.Dir(fresh)} {
 		if info, err := os.Lstat(dir); err != nil || info.Mode().Perm() != 0700 {
 			t.Fatal("profile directories must be private", err)
@@ -381,8 +412,7 @@ func TestProfileWithoutADefaultVault(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	h.fails(t, "vault not initialized; run wkb init", "list")
-	h.fails(t, "vault not initialized; run wkb --profile default init", "--profile", "default", "list")
+	h.fails(t, "vault not initialized; run wkb --profile default init", "list")
 	h.fails(t, "wkb --profile default init", "--profile", "utremi", "profile", "move", ".where", "--to", "default", "--yes")
 	h.usePassphrase(t)
 	h.ok(t, "init")

@@ -144,8 +144,8 @@ file has only a name, so you can commit it.
 
 Workbench uses the first of these: `--profile NAME`, the `WKB_PROFILE` variable,
 the nearest `.wkb-profile` in the current folder or its parents up to your home,
-then `default`. A profile that does not exist is an error; Workbench never falls
-back to `default`. `wkb profile list` marks the current profile and
+then `default`. A profile that does not exist, an empty `WKB_PROFILE` or an
+unreadable folder is an error; Workbench never falls back to `default`. `wkb profile list` marks the current profile and
 `wkb profile current` shows what chose it.
 
 Move values that are already in another profile:
@@ -258,7 +258,8 @@ has not had an independent security audit. Report vulnerabilities through
 - Profile names have 1 to 32 lower-case letters, digits or hyphens. `.wkb-profile`
   must be your own regular file of at most 64 bytes, not a symlink.
 - `profile move` accepts `--yes`, and `--replace` to overwrite the same paths in
-  the destination; other values there are kept. If it stops halfway, the value
+  the destination; other values there are kept, including the remaining items of
+  a longer array. If it stops halfway, the value
   is still in the source or already in the destination: repeat it with `--replace`.
   With `--password-file`, both vaults need the same passphrase unless one is
   unlocked or uses the Keychain.
