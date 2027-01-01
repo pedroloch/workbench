@@ -49,8 +49,24 @@ Keep raw values out of chat, argv, shell literals, temporary plaintext files
 and logs. Plaintext already supplied in chat cannot be made secret retroactively.
 
 If a command reports that the vault is locked, ask the human to run
-`wkb unlock` in their own terminal, then retry. Never search for, create or
+the `unlock` command from the error, which names the profile, in their own
+terminal, then retry. Never search for, create or
 pass a passphrase file, and never read the kernel keyring directly.
+
+## Stay in the profile of the project
+
+A profile is a separate vault. `--profile`, `WKB_PROFILE` or a `.wkb-profile` file
+in the folder or a parent chooses it; otherwise it is `default`. Run commands from
+the project folder without choosing one, and use `wkb profile current` to see it.
+
+Never switch profiles by yourself. Unless the user says so, do not pass
+`--profile` or `--dir`, set `WKB_PROFILE`, create or edit `.wkb-profile`, or run
+`profile create` or `profile move`. When a path or a profile is missing, report
+it with the profile's name; do not look for the value in other profiles.
+
+Each profile has its own receiving key. When the current one is not `default`,
+ask the human for `wkb --profile NAME seal`, since their terminal may be in
+another folder.
 
 ## Persist only when requested
 
