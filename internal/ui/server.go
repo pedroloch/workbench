@@ -31,6 +31,7 @@ var assets embed.FS
 
 type Options struct {
 	Out         io.Writer
+	Profile     string // empty for the default vault
 	OpenBrowser bool
 	Timeout     time.Duration
 	Copy        func(string) error
@@ -136,7 +137,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 			s.failure(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		s.respond(w, map[string]any{"entries": d.List("."), "identity": s.store.Identity()})
+		s.respond(w, map[string]any{"entries": d.List("."), "identity": s.store.Identity(), "profile": s.options.Profile})
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -162,7 +163,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := s.store.Classify(p, *request.Secret); err != nil {
-			s.failure(w, 400, err.Error())
+			s.failure(w, 400, vault.InProfile(err, s.options.Profile).Error())
 			return
 		}
 		s.respond(w, map[string]bool{"ok": true})
@@ -180,7 +181,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		if r.URL.Path == "/api/unset" {
 			if err := s.store.Unset(p); err != nil {
-				s.failure(w, 400, err.Error())
+				s.failure(w, 400, vault.InProfile(err, s.options.Profile).Error())
 				return
 			}
 			s.respond(w, map[string]bool{"ok": true})
@@ -193,7 +194,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		e, ok := d.Entries[p]
 		if !ok {
-			s.failure(w, 404, "Path not found")
+			s.failure(w, 404, vault.InProfile(vault.NotFound("Path not found"), s.options.Profile).Error())
 			return
 		}
 		if r.URL.Path == "/api/copy" {
@@ -255,7 +256,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		packet, err := s.store.Share(p, request.To)
 		if err != nil {
-			s.failure(w, 400, err.Error())
+			s.failure(w, 400, vault.InProfile(err, s.options.Profile).Error())
 			return
 		}
 		s.respond(w, map[string]string{"packet": string(packet)})
@@ -402,6 +403,9 @@ func Serve(store *vault.Store, options Options) error {
 	}
 	defer os.Remove(launcher)
 	s.onLogin = func() { _ = os.Remove(launcher) }
+	if options.Profile != "" {
+		fmt.Fprintln(options.Out, "Profile:", options.Profile)
+	}
 	fmt.Fprintf(options.Out, "Workbench UI: %s\nPrivate launcher: %s\nStops after %s of inactivity. Ctrl+C to close.\n", origin, launcher, options.Timeout)
 	if options.OpenBrowser {
 		binary := "xdg-open"

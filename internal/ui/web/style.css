@@ -430,7 +430,7 @@ label select {
   .status {
     font-size: 11px;
   }
-  .brand span {
+  .brand span:not(.profile) {
     display: none;
   }
 }
