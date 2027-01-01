@@ -38,6 +38,20 @@ type Document struct {
 	Entries map[string]Entry `json:"entries"`
 }
 
+// NotFound means the vault has no such path. InProfile tells which vault that was.
+type NotFound string
+
+func (e NotFound) Error() string { return string(e) }
+
+// InProfile names a profile in a NotFound error; any other error is unchanged.
+func InProfile(err error, profile string) error {
+	var missing NotFound
+	if profile == "" || !errors.As(err, &missing) {
+		return err
+	}
+	return fmt.Errorf("%w in profile %s", err, profile)
+}
+
 type Info struct {
 	Path   string `json:"path"`
 	Type   string `json:"type"`
@@ -190,7 +204,7 @@ func (d Document) Tree(prefix string, masked bool) (any, error) {
 	if prefix != "." {
 		for _, m := range partPattern.FindAllStringSubmatch(prefix, -1) {
 			if selected.leaf || selected.array != (m[2] != "") {
-				return nil, errors.New("path not found")
+				return nil, NotFound("path not found")
 			}
 			key := m[1]
 			if m[2] != "" {
@@ -198,7 +212,7 @@ func (d Document) Tree(prefix string, masked bool) (any, error) {
 			}
 			selected = selected.children[key]
 			if selected == nil {
-				return nil, errors.New("path not found")
+				return nil, NotFound("path not found")
 			}
 		}
 	}

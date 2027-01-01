@@ -14,6 +14,30 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+var vaultFiles = []string{"meta.json", "vault.age", "identity.age"}
+
+// Exists reports whether dir holds vault files, even unreadable or incomplete.
+func Exists(dir string) bool {
+	for _, name := range vaultFiles {
+		if _, err := os.Lstat(filepath.Join(dir, name)); !errors.Is(err, os.ErrNotExist) {
+			return true
+		}
+	}
+	return false
+}
+
+// PrivateDirectory rejects a link or a shared directory; a missing one is fine.
+func PrivateDirectory(dir string) error {
+	info, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return errors.New("cannot inspect vault directory")
+	}
+	return private(info, true)
+}
+
 func private(info os.FileInfo, dir bool) error {
 	if info.Mode()&os.ModeSymlink != 0 || info.IsDir() != dir || (!dir && !info.Mode().IsRegular()) {
 		return errors.New("vault paths must be real directories and regular files, not links")
