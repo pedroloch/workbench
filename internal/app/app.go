@@ -35,16 +35,19 @@ type App struct {
 	Session      keyring.Cache
 	Copy         func(string) error
 	Exec         func(string, []string, []string) error
-	dir          string
+	Serve        func(*vault.Store, ui.Options) error
+	home         string
+	config       string
 	passwordFile string
+	selection
 }
 
 func New() *App {
-	return &App{In: os.Stdin, Out: os.Stdout, Err: os.Stderr, Ring: keyring.System{}, Session: keyring.Session{}, Copy: Clipboard, Exec: syscall.Exec}
+	return &App{In: os.Stdin, Out: os.Stdout, Err: os.Stderr, Ring: keyring.System{}, Session: keyring.Session{}, Copy: Clipboard, Exec: syscall.Exec, Serve: ui.Serve}
 }
 
 func (a *App) Run(args []string) int {
-	if err := a.run(args); err != nil {
+	if err := vault.InProfile(a.run(args), a.label()); err != nil {
 		fmt.Fprintln(a.Err, "workbench:", err)
 		return 1
 	}
@@ -137,10 +140,17 @@ func (a *App) confirm(message string) (bool, error) {
 }
 
 func (a *App) open(cache keyring.Cache) (*vault.Store, error) {
+	if err := a.exists(); err != nil {
+		return nil, err
+	}
+	prompt := "Vault passphrase: "
+	if a.label() != "" {
+		prompt = "Vault passphrase (profile " + a.profile + "): "
+	}
 	return vault.Open(a.dir, a.Ring, cache, func() (string, error) {
-		pass, err := a.password(a.passwordFile, "Vault passphrase: ", false)
+		pass, err := a.password(a.passwordFile, prompt, false)
 		if errors.Is(err, errNoTerminal) && cache != nil && runtime.GOOS == "linux" {
-			return "", errors.New("vault is locked; run wkb unlock in your terminal, or use a private --password-file for automation")
+			return "", errors.New("vault is locked; run " + a.command("unlock") + " in your terminal, or use a private --password-file for automation")
 		}
 		return pass, err
 	})
@@ -151,9 +161,10 @@ func (a *App) run(args []string) error {
 	if err != nil {
 		return errors.New("cannot find home directory")
 	}
-	a.dir = filepath.Join(home, ".config", "workbench")
+	a.home, a.config, a.selection = home, filepath.Join(home, ".config", "workbench"), selection{}
 	g := flags("workbench")
-	g.StringVar(&a.dir, "dir", a.dir, "vault directory")
+	dir := g.String("dir", "", "vault directory, outside profiles")
+	profile := g.String("profile", "", "profile name")
 	g.StringVar(&a.passwordFile, "password-file", "", "private passphrase file for automation")
 	help := g.Bool("help", false, "show help")
 	if err := g.Parse(args); err != nil {
@@ -165,22 +176,43 @@ func (a *App) run(args []string) error {
 		return nil
 	}
 	command, args := args[0], args[1:]
+	given := map[string]bool{}
+	g.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	if given["dir"] && given["profile"] {
+		return errors.New("use --dir or --profile, not both")
+	}
 	if command == "version" {
 		fmt.Fprintln(a.Out, Version)
 		return nil
-	}
-	if command == "path" {
-		fmt.Fprintln(a.Out, filepath.Join(a.dir, "vault.age"))
-		return nil
-	}
-	if command == "init" || command == "restore" {
-		return a.initialize(command, args)
 	}
 	if command == "skill" {
 		return a.skill(args)
 	}
 	if command == "install" {
 		return a.install(args)
+	}
+	if command == "profile" {
+		if given["dir"] {
+			return errors.New("--dir opens a vault outside profiles; use --profile NAME with profile commands")
+		}
+		return a.profiles(args, *profile, given["profile"])
+	}
+	if given["dir"] {
+		a.dir = *dir
+	} else if err := a.choose(*profile, given["profile"]); err != nil {
+		return err
+	}
+	if command == "path" {
+		if a.label() != "" {
+			if err := a.exists(); err != nil {
+				return err
+			}
+		}
+		fmt.Fprintln(a.Out, filepath.Join(a.dir, "vault.age"))
+		return nil
+	}
+	if command == "init" || command == "restore" {
+		return a.initialize(command, args)
 	}
 	if command == "seal" {
 		return a.seal(args)
@@ -191,6 +223,9 @@ func (a *App) run(args []string) error {
 	if command == "lock" {
 		if len(args) != 0 {
 			return errors.New("usage: lock")
+		}
+		if err := a.exists(); err != nil {
+			return err
 		}
 		if err := vault.Lock(a.dir, a.Session); err != nil {
 			return err
@@ -232,7 +267,7 @@ func (a *App) run(args []string) error {
 		if len(pos) != 0 || *timeout < time.Minute || *timeout > time.Hour {
 			return errors.New("usage: ui [--no-open] [--timeout 15m]; timeout must be 1m to 1h")
 		}
-		return ui.Serve(s, ui.Options{Out: a.Out, OpenBrowser: !*noOpen, Timeout: *timeout, Copy: a.Copy})
+		return a.Serve(s, ui.Options{Out: a.Out, Profile: a.label(), OpenBrowser: !*noOpen, Timeout: *timeout, Copy: a.Copy})
 	default:
 		return errors.New("unknown command; run workbench help")
 	}
@@ -274,6 +309,10 @@ func (a *App) initialize(command string, args []string) error {
 	if err != nil {
 		return err
 	}
+	if a.label() != "" {
+		fmt.Fprintf(a.Out, "Profile %s ready (%s). Create an encrypted recovery backup with %s.\n", a.profile, s.Backend(), a.command("backup"))
+		return nil
+	}
 	fmt.Fprintf(a.Out, "Vault ready (%s). Create an encrypted recovery backup with workbench backup.\n", s.Backend())
 	return nil
 }
@@ -299,7 +338,7 @@ func (a *App) unlock(args []string) error {
 	if err := s.Unlock(a.Session, *ttl); err != nil {
 		return err
 	}
-	fmt.Fprintf(a.Out, "Unlocked for %s. Run wkb lock to end it earlier.\n", *ttl)
+	fmt.Fprintf(a.Out, "Unlocked for %s. Run %s to end it earlier.\n", *ttl, a.command("lock"))
 	return nil
 }
 
@@ -311,6 +350,9 @@ func (a *App) basic(s *vault.Store, command string, args []string) error {
 		if command == "identity" {
 			fmt.Fprintln(a.Out, s.Identity())
 		} else {
+			if a.label() != "" {
+				fmt.Fprintln(a.Out, "Profile:", a.profile)
+			}
 			fmt.Fprintf(a.Out, "Vault: valid and authenticated\nFiles: private\nBackend: %s\n", s.Backend())
 		}
 		return nil
@@ -341,7 +383,7 @@ func (a *App) basic(s *vault.Store, command string, args []string) error {
 			}
 		}
 		if len(missing) > 0 {
-			return errors.New("missing " + strings.Join(missing, " "))
+			return vault.NotFound("missing " + strings.Join(missing, " "))
 		}
 		return nil
 	}
@@ -407,7 +449,7 @@ func (a *App) basic(s *vault.Store, command string, args []string) error {
 	}
 	e, exists := d.Entries[p]
 	if !exists {
-		return errors.New("use an explicit scalar path")
+		return vault.NotFound("use an explicit scalar path")
 	}
 	if command == "copy" {
 		if err := a.Copy(vault.Display(e.Value)); err != nil {
@@ -505,7 +547,7 @@ func (a *App) runExec(s *vault.Store, args []string) error {
 		}
 		e, ok := d.Entries[p]
 		if !ok {
-			return errors.New("exec needs an existing scalar path")
+			return vault.NotFound("exec needs an existing scalar path")
 		}
 		values[variable] = vault.Display(e.Value)
 	}
@@ -770,7 +812,7 @@ func Clipboard(value string) error {
 func (a *App) help() {
 	fmt.Fprintln(a.Out, `Workbench - encrypted local configuration
 
-Usage: workbench [--dir DIR] [--password-file FILE] COMMAND
+Usage: workbench [--profile NAME | --dir DIR] [--password-file FILE] COMMAND
 
   init [--password]                  Create a vault, never overwrite one
   install [--dir BIN] [--replace]    Install wkb in ~/.local/bin
@@ -794,10 +836,18 @@ Usage: workbench [--dir DIR] [--password-file FILE] COMMAND
   unlock [--ttl 8h]                  Linux: let commands without a terminal open the vault
   lock                               End an unlock before its ttl
   restore BACKUP [--password]        Restore identity and data into a NEW vault
+  profile list                       List profiles; * marks the current one
+  profile current                    Show the current profile and what chose it
+  profile create NAME [--password]   Create a separate vault for one project
+  profile move PATH --to NAME        Move a path and its children; --yes/--replace
   doctor                             Authenticate vault and check permissions
   path                               Show encrypted vault location
   version                            Show version
   skill install [--agent NAME]       Install the bundled Agent Skill; --global/--dir DIR
+
+The profile comes from --profile, WKB_PROFILE, a .wkb-profile file in this folder
+or a parent, or else is default. Profiles separate vaults to prevent mistakes;
+they are not a barrier between programs of the same user.
 
 Backup/restore accept --backup-password-file FILE. Passphrase files must be
 private regular files. There is no remote service and no plaintext fallback.`)

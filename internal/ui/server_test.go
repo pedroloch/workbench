@@ -206,3 +206,30 @@ func TestPrivateLauncherCanNavigateToStaticPage(t *testing.T) {
 		t.Fatal("private file launcher cannot load the public static shell")
 	}
 }
+
+func TestUINamesTheProfileOnlyAfterLogin(t *testing.T) {
+	s, store, _ := uiFixture(t)
+	cookie := login(t, s)
+	if w := request(s, "GET", "/api/list", nil, cookie, s.csrf); !strings.Contains(w.Body.String(), `"profile":""`) {
+		t.Fatal("default vault shows a profile", w.Body.String())
+	}
+	options := s.options
+	options.Profile = "utremi"
+	named, err := New(store, "http://127.0.0.1:8888", options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := request(named, "GET", "/", nil, nil, ""); strings.Contains(w.Body.String(), "utremi") {
+		t.Fatal("static page discloses the profile")
+	}
+	cookie = login(t, named)
+	if w := request(named, "GET", "/api/list", nil, cookie, named.csrf); !strings.Contains(w.Body.String(), `"profile":"utremi"`) {
+		t.Fatal("profile missing", w.Body.String())
+	}
+	for _, path := range []string{"/api/reveal", "/api/copy", "/api/unset"} {
+		w := request(named, "POST", path, map[string]string{"path": ".absent"}, cookie, named.csrf)
+		if w.Code == 200 || !strings.Contains(w.Body.String(), "in profile utremi") {
+			t.Fatal("error does not name the profile", w.Body.String())
+		}
+	}
+}

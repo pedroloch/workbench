@@ -199,6 +199,11 @@ async function load() {
   const data = await api("list");
   entries = data.entries;
   receivingKey = data.identity;
+  if (data.profile) {
+    $("vault-name").textContent = `Profile ${data.profile}`;
+    $("vault-name").classList.add("profile");
+    document.title = `Workbench - ${data.profile}`;
+  }
   renderObjects();
   render();
   message(
