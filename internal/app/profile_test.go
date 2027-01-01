@@ -22,6 +22,7 @@ type profileHarness struct {
 	harness
 	home, config, project string
 	stores                map[string]*vault.Store
+	global                []string
 }
 
 func profileSetup(t *testing.T) *profileHarness {
@@ -72,7 +73,16 @@ func (h *profileHarness) entries(t *testing.T, profile string) map[string]vault.
 func (h *profileHarness) run(args ...string) int {
 	h.out.Reset()
 	h.stderr.Reset()
-	return h.app.Run(args)
+	return h.app.Run(append(append([]string{}, h.global...), args...))
+}
+
+// usePassphrase lets the commands create vaults on systems without a Keychain.
+func (h *profileHarness) usePassphrase(t *testing.T) string {
+	t.Helper()
+	file := filepath.Join(h.home, "passphrase")
+	write(t, file, "synthetic vault passphrase")
+	h.global = []string{"--password-file", file}
+	return file
 }
 
 func (h *profileHarness) ok(t *testing.T, args ...string) string {
@@ -199,6 +209,7 @@ func TestMissingProfileNeverFallsBack(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(h.config, "profiles", "absent")); !os.IsNotExist(err) {
 		t.Fatal("a missing profile was created implicitly")
 	}
+	h.usePassphrase(t)
 	for _, command := range [][]string{{"version"}, {"help"}, {"profile", "create", "absent"}, {"doctor"}} {
 		h.ok(t, command...)
 	}
@@ -231,6 +242,7 @@ func TestInvalidProfileNamesNeverBecomePaths(t *testing.T) {
 	if !reflect.DeepEqual(before, snapshot()) {
 		t.Fatal("an invalid name created files")
 	}
+	h.usePassphrase(t)
 	h.ok(t, "profile", "create", strings.Repeat("a", 32))
 }
 
@@ -299,6 +311,7 @@ func TestLinkedProfileDirectoriesAreRefused(t *testing.T) {
 func TestProfilesAreSeparateAndDefaultStaysUntouched(t *testing.T) {
 	h := profileSetup(t)
 	before := files(t, h.config)
+	h.usePassphrase(t)
 	h.ok(t, "profile", "create", "fresh")
 	fresh := filepath.Join(h.config, "profiles", "fresh")
 	for _, dir := range []string{fresh, filepath.Dir(fresh)} {
@@ -344,13 +357,12 @@ func TestProfilesAreSeparateAndDefaultStaysUntouched(t *testing.T) {
 func TestInitAndRestoreUseTheChosenProfile(t *testing.T) {
 	h := profileSetup(t)
 	before := files(t, h.config)
+	password := h.usePassphrase(t)
 	write(t, filepath.Join(h.project, profileFile), "fresh\n")
 	if got := h.ok(t, "init"); !strings.Contains(got, "Profile fresh ready") || !strings.Contains(got, "wkb --profile fresh backup") {
 		t.Fatal(got)
 	}
 	h.fails(t, "already exist", "init")
-	password := filepath.Join(h.home, "passphrase")
-	write(t, password, "synthetic recovery passphrase")
 	recovery := filepath.Join(h.home, "recovery.wb")
 	h.ok(t, "--profile", "utremi", "backup", "--out", recovery, "--backup-password-file", password)
 	h.ok(t, "--profile", "restored", "restore", recovery, "--backup-password-file", password)
@@ -372,6 +384,7 @@ func TestProfileWithoutADefaultVault(t *testing.T) {
 	h.fails(t, "vault not initialized; run wkb init", "list")
 	h.fails(t, "vault not initialized; run wkb --profile default init", "--profile", "default", "list")
 	h.fails(t, "wkb --profile default init", "--profile", "utremi", "profile", "move", ".where", "--to", "default", "--yes")
+	h.usePassphrase(t)
 	h.ok(t, "init")
 	h.ok(t, "list")
 }
