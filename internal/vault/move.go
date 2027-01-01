@@ -12,12 +12,12 @@ import (
 // With replace, destination values at the same paths are overwritten; the
 // others are kept.
 func Move(from, to *Store, p string, replace bool) (int, error) {
-	return move(from, to, p, replace, to.View)
+	return move(from, to, p, replace, (*Store).View)
 }
 
 // The source stays locked from its reading to its update, so no concurrent
 // change can be removed without having been copied.
-func move(from, to *Store, p string, replace bool, readBack func() (Document, error)) (int, error) {
+func move(from, to *Store, p string, replace bool, readBack func(*Store) (Document, error)) (int, error) {
 	moved := map[string]Entry{}
 	writing, verified := false, false
 	err := from.Update(func(source *Document) error {
@@ -49,7 +49,7 @@ func move(from, to *Store, p string, replace bool, readBack func() (Document, er
 		}); err != nil {
 			return err
 		}
-		stored, err := readBack()
+		stored, err := readBack(to)
 		if err != nil {
 			return err
 		}

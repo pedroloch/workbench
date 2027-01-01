@@ -202,12 +202,12 @@ func (a *App) run(args []string) error {
 	} else if err := a.choose(*profile, given["profile"]); err != nil {
 		return err
 	}
-	if command == "path" {
-		if a.label() != "" {
-			if err := a.exists(); err != nil {
-				return err
-			}
+	if a.label() != "" && command != "init" && command != "restore" {
+		if err := a.exists(); err != nil {
+			return err
 		}
+	}
+	if command == "path" {
 		fmt.Fprintln(a.Out, filepath.Join(a.dir, "vault.age"))
 		return nil
 	}
