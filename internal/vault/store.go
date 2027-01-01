@@ -154,7 +154,7 @@ func Init(dir string, ring keyring.Backend, options InitOptions) (*Store, error)
 		return nil, err
 	}
 	defer release()
-	for _, name := range []string{"meta.json", "vault.age", "identity.age"} {
+	for _, name := range vaultFiles {
 		if _, err := root.Lstat(name); !errors.Is(err, os.ErrNotExist) {
 			return nil, errors.New("vault files already exist; init will not overwrite them")
 		}
@@ -410,7 +410,7 @@ func (s *Store) Unset(p string) error {
 			}
 		}
 		if !found {
-			return errors.New("path not found")
+			return NotFound("path not found")
 		}
 		return nil
 	})
@@ -421,7 +421,7 @@ func (s *Store) Classify(p string, secret bool) error {
 	return s.Update(func(d *Document) error {
 		e, ok := d.Entries[p]
 		if !ok {
-			return errors.New("classification needs an existing scalar path")
+			return NotFound("classification needs an existing scalar path")
 		}
 		e.Secret = secret
 		d.Entries[p] = e
@@ -443,7 +443,7 @@ func (s *Store) Share(p, to string) ([]byte, error) {
 	}
 	e, ok := d.Entries[p]
 	if !ok {
-		return nil, errors.New("share needs an explicit scalar path")
+		return nil, NotFound("share needs an explicit scalar path")
 	}
 	return Seal(p, e, to)
 }
